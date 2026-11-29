@@ -1,5 +1,27 @@
 import db from '../config/db.js';
 
+function parseTimeToMinutes(timeStr) {
+    if (!timeStr) return null;
+    const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    const seconds = Number(match[3] || 0);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) {
+        return null;
+    }
+    return hours * 60 + minutes + seconds / 60;
+}
+
+function normalizeTimeFormat(timeStr) {
+    const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!match) return String(timeStr).trim();
+    const hh = String(match[1]).padStart(2, '0');
+    const mm = String(match[2]).padStart(2, '0');
+    const ss = String(match[3] || '00').padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+}
+
 export async function createSchedule(req, res) {
     const { class_id, tutor_id, day_of_week, start_time, end_time, room_location } = req.body;
     try {
@@ -7,11 +29,25 @@ export async function createSchedule(req, res) {
             return res.status(400).json({ message: 'Data jadwal belum lengkap.' });
         }
 
+        const startMinutes = parseTimeToMinutes(start_time);
+        const endMinutes = parseTimeToMinutes(end_time);
+
+        if (startMinutes === null || endMinutes === null) {
+            return res.status(400).json({ message: 'Format waktu tidak valid. Gunakan format HH:MM atau HH:MM:SS.' });
+        }
+
+        if (startMinutes >= endMinutes) {
+            return res.status(400).json({ message: 'Jam mulai harus lebih awal dari jam selesai.' });
+        }
+
+        const normStart = normalizeTimeFormat(start_time);
+        const normEnd = normalizeTimeFormat(end_time);
+
         const [clashing] = await db.execute(
             `SELECT schedule_id FROM schedules 
              WHERE tutor_id = ? AND day_of_week = ? 
-             AND ((start_time < ? AND end_time > ?) OR (start_time < ? AND end_time > ?))`,
-            [tutor_id, day_of_week, end_time, start_time, end_time, start_time]
+             AND TIME(start_time) < TIME(?) AND TIME(end_time) > TIME(?)`,
+            [tutor_id, day_of_week, normEnd, normStart]
         );
 
         if (clashing.length > 0) {
@@ -21,7 +57,7 @@ export async function createSchedule(req, res) {
         const [result] = await db.execute(
             `INSERT INTO schedules (class_id, tutor_id, day_of_week, start_time, end_time, room_location) 
              VALUES (?, ?, ?, ?, ?, ?)`,
-            [class_id, tutor_id, day_of_week, start_time, end_time, room_location || 'Ruang Privat']
+            [class_id, tutor_id, day_of_week, normStart, normEnd, room_location || 'Ruang Privat']
         );
         res.status(201).json({ message: 'Jadwal berhasil ditambahkan.', schedule_id: result.insertId });
     } catch (error) {

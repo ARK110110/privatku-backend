@@ -77,6 +77,96 @@ export async function getInvoices(req, res) {
     }
 }
 
+export async function getMidtransStatus(req, res) {
+    const { invoiceId } = req.params;
+    const { user_id, role } = req.user;
+
+    try {
+        const [rows] = await db.execute('SELECT * FROM invoices WHERE invoice_id = ?', [invoiceId]);
+        if (rows.length === 0) {
+            return res.status(404).json({ message: 'Tagihan tidak ditemukan.' });
+        }
+
+        const invoice = rows[0];
+        if (role === 'murid' && Number(invoice.student_id) !== Number(user_id)) {
+            return res.status(403).json({ message: 'Akses ditolak.' });
+        }
+
+        const note = String(invoice.payment_note || '');
+        const orderMatch = note.match(/\[(PRIVATKU-INV-[^\]]+)\]/);
+        const orderId = orderMatch ? orderMatch[1] : null;
+
+        let currentStatus = invoice.status || 'belum_bayar';
+        let transactionStatus = null;
+
+        if (orderId && currentStatus !== 'lunas' && process.env.MIDTRANS_SERVER_KEY) {
+            try {
+                const statusResp = await snap.transaction.status(orderId);
+                transactionStatus = statusResp.transaction_status || null;
+                const fraudStatus = statusResp.fraud_status;
+                const paymentType = statusResp.payment_type || invoice.payment_method || 'midtrans';
+
+                let mappedStatus = null;
+                let setPaidAt = false;
+
+                if (transactionStatus === 'capture') {
+                    if (fraudStatus === 'accept' || !fraudStatus) {
+                        mappedStatus = 'lunas';
+                        setPaidAt = true;
+                    } else if (fraudStatus === 'challenge') {
+                        mappedStatus = 'menunggu_konfirmasi';
+                    }
+                } else if (transactionStatus === 'settlement') {
+                    mappedStatus = 'lunas';
+                    setPaidAt = true;
+                } else if (transactionStatus === 'pending') {
+                    mappedStatus = 'menunggu_konfirmasi';
+                } else if (['deny', 'cancel', 'expire'].includes(transactionStatus)) {
+                    mappedStatus = 'ditolak';
+                }
+
+                if (mappedStatus && mappedStatus !== currentStatus) {
+                    currentStatus = mappedStatus;
+                    const updatedNote = `Midtrans (${paymentType}) - ${transactionStatus} [${orderId}]`;
+                    try {
+                        await db.execute(
+                            `UPDATE invoices
+                             SET status = ?, payment_method = ?, payment_note = ?,
+                                 paid_at = ${setPaidAt ? 'NOW()' : 'paid_at'}
+                             WHERE invoice_id = ?`,
+                            [mappedStatus, paymentType, updatedNote, invoiceId]
+                        );
+                    } catch (dbErr) {
+                        if (dbErr.code === 'ER_BAD_FIELD_ERROR') {
+                            await db.execute(
+                                `UPDATE invoices
+                                 SET status = ?, payment_note = ?,
+                                     paid_at = ${setPaidAt ? 'NOW()' : 'paid_at'}
+                                 WHERE invoice_id = ?`,
+                                [mappedStatus, updatedNote, invoiceId]
+                            );
+                        } else {
+                            throw dbErr;
+                        }
+                    }
+                }
+            } catch (_) {
+                // Jika transaksi belum terselesaikan di Midtrans, kembalikan status lokal DB
+            }
+        }
+
+        return res.json({
+            invoice_id: Number(invoiceId),
+            status: currentStatus,
+            transaction_status: transactionStatus,
+            payment_method: invoice.payment_method || '',
+            payment_note: invoice.payment_note || ''
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+}
+
 export async function createMidtransTransaction(req, res) {
     const { invoiceId } = req.params;
     const { payment_channel } = req.body || {};
@@ -152,9 +242,9 @@ export async function createMidtransTransaction(req, res) {
         try {
             await db.execute(
                 `UPDATE invoices 
-                 SET payment_gateway_url = ? 
+                 SET payment_gateway_url = ?, payment_note = ?
                  WHERE invoice_id = ?`,
-                [transaction.redirect_url, invoiceId]
+                [transaction.redirect_url, `Midtrans Snap dibuat [${orderId}]`, invoiceId]
             );
         } catch (dbErr) {
             if (dbErr.code !== 'ER_BAD_FIELD_ERROR') {
@@ -352,7 +442,7 @@ export async function submitPaymentConfirmation(req, res) {
 
 export async function reviewPaymentConfirmation(req, res) {
     const { invoiceId } = req.params;
-    const { action } = req.body; 
+    const { action } = req.body;
 
     try {
         if (!['lunas', 'ditolak'].includes(action)) {
@@ -362,6 +452,21 @@ export async function reviewPaymentConfirmation(req, res) {
         const [rows] = await db.execute('SELECT * FROM invoices WHERE invoice_id = ?', [invoiceId]);
         if (rows.length === 0) {
             return res.status(404).json({ message: 'Tagihan tidak ditemukan.' });
+        }
+
+        const currentInvoice = rows[0];
+        const currentStatus = currentInvoice.status || 'belum_bayar';
+
+        if (currentStatus === 'lunas') {
+            return res.status(400).json({
+                message: 'Tagihan yang sudah berstatus LUNAS tidak dapat diubah lagi.'
+            });
+        }
+
+        if (action === 'ditolak' && currentStatus !== 'menunggu_konfirmasi') {
+            return res.status(400).json({
+                message: 'Hanya tagihan dengan status menunggu_konfirmasi yang dapat ditolak.'
+            });
         }
 
         await db.execute(

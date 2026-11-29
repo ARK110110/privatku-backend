@@ -160,12 +160,15 @@ export async function createAttendance(req, res) {
         if (role === 'murid') {
             const targetStudentId = user_id;
 
-            const [enrolled] = await db.execute(
-                'SELECT * FROM enrollments WHERE student_id = ? AND schedule_id = ?',
+            const [alreadyAttended] = await db.execute(
+                `SELECT attendance_id FROM attendances
+                WHERE student_id = ? AND schedule_id = ? AND DATE(scan_timestamp) = CURDATE()`,
                 [targetStudentId, schedule_id]
             );
-            if (enrolled.length === 0) {
-                return res.status(403).json({ message: 'Anda belum terdaftar pada kelas/les ini.' });
+            if (alreadyAttended.length > 0) {
+                return res.status(409).json({
+                    message: 'Anda sudah tercatat hadir untuk jadwal ini hari ini.'
+                });
             }
 
             const [sessions] = await db.execute(

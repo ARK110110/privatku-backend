@@ -22,7 +22,8 @@ export async function login(req, res) {
 
         const token = jwt.sign(
             { user_id: user.user_id, role: user.role, name: user.name },
-            process.env.JWT_SECRET || 'secret_key'
+            process.env.JWT_SECRET || 'secret_key',
+            { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
         );
 
         res.json({
