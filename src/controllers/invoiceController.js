@@ -1,11 +1,18 @@
 import crypto from 'crypto';
 import db from '../config/db.js';
 import cloudinary from '../config/cloudinary.js';
-import { snap } from '../config/midtrans.js';
+import { snap, isProduction } from '../config/midtrans.js';
 
 function extractInvoiceIdFromOrderId(orderId) {
     const match = String(orderId || '').match(/^PRIVATKU-INV-(\d+)-/);
     return match ? Number(match[1]) : null;
+}
+
+function extractOrderIdFromNote(note) {
+    const bracketMatch = String(note || '').match(/\[(PRIVATKU-INV-[^\]]+)\]/);
+    if (bracketMatch) return bracketMatch[1];
+    const refMatch = String(note || '').match(/Ref:\s*(PRIVATKU-INV-[^\s\)]+)/);
+    return refMatch ? refMatch[1] : null;
 }
 
 export async function createInvoice(req, res) {
@@ -92,12 +99,10 @@ export async function getMidtransStatus(req, res) {
             return res.status(403).json({ message: 'Akses ditolak.' });
         }
 
-        const note = String(invoice.payment_note || '');
-        const orderMatch = note.match(/\[(PRIVATKU-INV-[^\]]+)\]/);
-        const orderId = orderMatch ? orderMatch[1] : null;
-
+        const orderId = extractOrderIdFromNote(invoice.payment_note);
         let currentStatus = invoice.status || 'belum_bayar';
         let transactionStatus = null;
+        let midtransError = null;
 
         if (orderId && currentStatus !== 'lunas' && process.env.MIDTRANS_SERVER_KEY) {
             try {
@@ -150,17 +155,20 @@ export async function getMidtransStatus(req, res) {
                         }
                     }
                 }
-            } catch (_) {
-                // Jika transaksi belum terselesaikan di Midtrans, kembalikan status lokal DB
+            } catch (err) {
+                midtransError = err.message;
             }
         }
 
         return res.json({
             invoice_id: Number(invoiceId),
+            order_id: orderId,
             status: currentStatus,
             transaction_status: transactionStatus,
             payment_method: invoice.payment_method || '',
-            payment_note: invoice.payment_note || ''
+            payment_note: invoice.payment_note || '',
+            is_production: isProduction,
+            midtrans_error: midtransError
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -204,15 +212,6 @@ export async function createMidtransTransaction(req, res) {
 
         const orderId = `PRIVATKU-INV-${invoiceId}-${Date.now()}`;
 
-        const channelToEnabledPayments = {
-            gopay: ['gopay'],
-            qris: ['qris', 'gopay'],
-            bca_va: ['bca_va'],
-            bni_va: ['bni_va'],
-            mandiri_va: ['echannel'],
-            bri_va: ['bri_va']
-        };
-
         const parameter = {
             transaction_details: {
                 order_id: orderId,
@@ -233,6 +232,15 @@ export async function createMidtransTransaction(req, res) {
             }
         };
 
+        // Hanya kirim enabled_payments jika user eksplisit memilih kanal tertentu
+        const channelToEnabledPayments = {
+            gopay: ['gopay'],
+            qris: ['qris', 'gopay'],
+            bca_va: ['bca_va'],
+            bni_va: ['bni_va'],
+            mandiri_va: ['echannel'],
+            bri_va: ['bri_va']
+        };
         if (payment_channel && channelToEnabledPayments[payment_channel]) {
             parameter.enabled_payments = channelToEnabledPayments[payment_channel];
         }
@@ -258,7 +266,8 @@ export async function createMidtransTransaction(req, res) {
             snap_token: transaction.token,
             redirect_url: transaction.redirect_url,
             payment_gateway_url: transaction.redirect_url,
-            gross_amount: grossAmount
+            gross_amount: grossAmount,
+            is_production: isProduction
         });
     } catch (error) {
         res.status(500).json({ error: error.message });

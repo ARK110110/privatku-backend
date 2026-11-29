@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const isProduction = String(process.env.MIDTRANS_IS_PRODUCTION).toLowerCase() === 'true';
+const isProduction = String(process.env.MIDTRANS_IS_PRODUCTION || 'false').toLowerCase() === 'true';
 
 const snap = new midtransClient.Snap({
     isProduction,
