@@ -205,6 +205,48 @@ export async function createMidtransTransaction(req, res) {
             return res.status(400).json({ message: 'Tagihan ini sudah lunas.' });
         }
 
+        const existingOrderId = extractOrderIdFromNote(invoice.payment_note);
+        if (existingOrderId) {
+            try {
+                const prevStatus = await snap.transaction.status(existingOrderId);
+                const txStatus = prevStatus.transaction_status;
+                const fraud = prevStatus.fraud_status;
+
+                if (
+                    txStatus === 'settlement' ||
+                    (txStatus === 'capture' && (fraud === 'accept' || !fraud))
+                ) {
+                    const payType = prevStatus.payment_type || invoice.payment_method || 'midtrans';
+                    await db.execute(
+                        `UPDATE invoices
+                         SET status = 'lunas', payment_method = ?,
+                             payment_note = ?, paid_at = NOW()
+                         WHERE invoice_id = ?`,
+                        [payType, `Midtrans (${payType}) - ${txStatus} [${existingOrderId}]`, invoiceId]
+                    );
+                    return res.status(400).json({ message: 'Tagihan ini sudah lunas.' });
+                }
+
+                if (
+                    txStatus === 'pending' &&
+                    invoice.payment_gateway_url &&
+                    String(invoice.payment_gateway_url).startsWith('http')
+                ) {
+                    return res.json({
+                        message: 'Menggunakan sesi pembayaran Midtrans yang masih aktif.',
+                        order_id: existingOrderId,
+                        redirect_url: invoice.payment_gateway_url,
+                        payment_gateway_url: invoice.payment_gateway_url,
+                        gross_amount: Math.round(Number(invoice.amount)),
+                        is_production: isProduction,
+                        reused: true
+                    });
+                }
+            } catch (e) {
+                console.error('Cek transaksi Midtrans sebelumnya gagal:', e?.message || e);
+            }
+        }
+
         const grossAmount = Math.round(Number(invoice.amount));
         if (!Number.isFinite(grossAmount) || grossAmount <= 0) {
             return res.status(400).json({ message: 'Nominal tagihan tidak valid.' });
@@ -232,7 +274,6 @@ export async function createMidtransTransaction(req, res) {
             }
         };
 
-        // Hanya kirim enabled_payments jika user eksplisit memilih kanal tertentu
         const channelToEnabledPayments = {
             gopay: ['gopay'],
             qris: ['qris', 'gopay'],
@@ -291,7 +332,7 @@ export async function handleMidtransWebhook(req, res) {
             return res.status(400).json({ message: 'Payload notifikasi Midtrans tidak lengkap.' });
         }
 
-        const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
+        const serverKey = process.env.MIDTRANS_SERVER_KEY || ''; 
         const expectedSignature = crypto
             .createHash('sha512')
             .update(`${order_id}${status_code}${gross_amount}${serverKey}`)
