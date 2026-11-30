@@ -15,6 +15,24 @@ function extractOrderIdFromNote(note) {
     return refMatch ? refMatch[1] : null;
 }
 
+function buildFriendlyNote(rawNote, paymentMethod) {
+    const note = String(rawNote || '').trim();
+    const method = String(paymentMethod || '').trim();
+    if (!note && !method) return '';
+    if (note.startsWith('Midtrans Snap dibuat')) {
+        return 'Menunggu penyelesaian pembayaran melalui Midtrans';
+    }
+    if (note.startsWith('Midtrans (')) {
+        const cleaned = note.replace(/\s*\[PRIVATKU-INV-[^\]]+\]/g, '').trim();
+        return cleaned;
+    }
+    const withoutRef = note
+        .replace(/\s*\(Ref:\s*PRIVATKU-INV-[^\)]+\)/g, '')
+        .replace(/\s*\[PRIVATKU-INV-[^\]]+\]/g, '')
+        .trim();
+    return withoutRef || method;
+}
+
 export async function createInvoice(req, res) {
     const { student_id, amount, due_date, payment_gateway_url } = req.body;
     try {
@@ -73,6 +91,7 @@ export async function getInvoices(req, res) {
                 ...row,
                 status: row.status || 'belum_bayar',
                 payment_note: row.payment_note || '',
+                friendly_payment_note: buildFriendlyNote(row.payment_note, row.payment_method),
                 payment_method: row.payment_method || '',
                 payment_proof_url: proofUrl,
                 proof_image_url: proofUrl
@@ -242,9 +261,7 @@ export async function createMidtransTransaction(req, res) {
                         reused: true
                     });
                 }
-            } catch (e) {
-                console.error('Cek transaksi Midtrans sebelumnya gagal:', e?.message || e);
-            }
+            } catch (_) {}
         }
 
         const grossAmount = Math.round(Number(invoice.amount));
@@ -332,7 +349,7 @@ export async function handleMidtransWebhook(req, res) {
             return res.status(400).json({ message: 'Payload notifikasi Midtrans tidak lengkap.' });
         }
 
-        const serverKey = process.env.MIDTRANS_SERVER_KEY || ''; 
+        const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
         const expectedSignature = crypto
             .createHash('sha512')
             .update(`${order_id}${status_code}${gross_amount}${serverKey}`)
@@ -451,7 +468,7 @@ export async function submitPaymentConfirmation(req, res) {
         const methodLabel = payment_method ? `[${payment_method}] ` : '';
         const baseNote = (payment_note && String(payment_note).trim() !== '')
             ? String(payment_note).trim()
-            : 'Transfer Payment Gateway (Bukti terlampir)';
+            : 'Transfer Manual (Bukti terlampir)';
         const noteText = `${methodLabel}${baseNote}`;
 
         try {
@@ -462,7 +479,7 @@ export async function submitPaymentConfirmation(req, res) {
                      payment_method = ?, 
                      payment_proof_url = COALESCE(?, payment_proof_url)
                  WHERE invoice_id = ?`,
-                [noteText, payment_method || 'Midtrans Sandbox', savedProofUrl, invoiceId]
+                [noteText, payment_method || 'Transfer Manual', savedProofUrl, invoiceId]
             );
         } catch (err) {
             if (err.code === 'ER_BAD_FIELD_ERROR') {

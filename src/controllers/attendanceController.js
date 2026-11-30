@@ -138,10 +138,39 @@ export async function getAttendances(req, res) {
         if (role === 'murid') {
             query += ' AND a.student_id = ?';
             params.push(user_id);
+        } else if (role === 'tentor') {
+            query += ' AND s.tutor_id = ?';
+            params.push(user_id);
         }
 
         query += ' ORDER BY a.scan_timestamp DESC, a.attendance_id DESC';
         const [rows] = await db.execute(query, params);
+        res.json(rows);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+}
+
+export async function getTutorStudentSummary(req, res) {
+    const { user_id } = req.user;
+    try {
+        const [rows] = await db.execute(
+            `SELECT
+                u.user_id AS student_id,
+                u.name AS student_name,
+                u.email AS student_email,
+                u.phone_number AS student_phone,
+                COUNT(DISTINCT e.schedule_id) AS total_classes,
+                COALESCE(SUM(CASE WHEN LOWER(a.status) = 'hadir' THEN 1 ELSE 0 END), 0) AS hadir_count
+             FROM enrollments e
+             INNER JOIN schedules s ON e.schedule_id = s.schedule_id
+             INNER JOIN users u ON e.student_id = u.user_id
+             LEFT JOIN attendances a ON a.student_id = u.user_id AND a.schedule_id = s.schedule_id
+             WHERE s.tutor_id = ?
+             GROUP BY u.user_id, u.name, u.email, u.phone_number
+             ORDER BY hadir_count DESC, u.name ASC`,
+            [user_id]
+        );
         res.json(rows);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -207,7 +236,7 @@ export async function createAttendance(req, res) {
 
             const [result] = await db.execute(
                 `INSERT INTO attendances (schedule_id, student_id, status, notes, latitude, longitude, scan_timestamp)
-                 VALUES (?, ?, 'Hadir', ?, ?, ?, NOW())`,
+                 VALUES (?, ?, 'hadir', ?, ?, ?, NOW())`,
                 [schedule_id, targetStudentId, finalNotes, Number(latitude), Number(longitude)]
             );
 
@@ -221,19 +250,21 @@ export async function createAttendance(req, res) {
             return res.status(400).json({ message: 'student_id wajib dipilih.' });
         }
 
-        const absenceStatus = status || 'Izin';
+        const rawStatus = String(status || 'izin').toLowerCase();
+        const normalizedDbStatus = rawStatus === 'alpa' ? 'alpa' : 'izin';
+        const prefixNote = rawStatus === 'sakit' ? '[Sakit] ' : '';
         const absenceNotes = (notes && String(notes).trim() !== '')
-            ? String(notes).trim()
-            : `Dicatat oleh ${role}`;
+            ? `${prefixNote}${String(notes).trim()}`
+            : `${prefixNote}Dicatat oleh ${role}`;
 
         const [result] = await db.execute(
             `INSERT INTO attendances (schedule_id, student_id, status, notes, scan_timestamp)
              VALUES (?, ?, ?, ?, NOW())`,
-            [schedule_id, student_id, absenceStatus, absenceNotes]
+            [schedule_id, student_id, normalizedDbStatus, absenceNotes]
         );
 
         res.status(201).json({
-            message: `Status ${absenceStatus} berhasil dicatat.`,
+            message: `Status ${status || 'Izin'} berhasil dicatat.`,
             attendance_id: result.insertId
         });
     } catch (error) {

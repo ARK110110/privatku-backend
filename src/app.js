@@ -8,6 +8,7 @@ import scheduleRoutes from './routes/scheduleRoutes.js';
 import attendanceRoutes from './routes/attendanceRoutes.js';
 import invoiceRoutes from './routes/invoiceRoutes.js';
 import enrollmentRoutes from './routes/enrollmentRoutes.js';
+import reportRoutes from './routes/reportRoutes.js';
 
 dotenv.config();
 
@@ -23,6 +24,7 @@ app.use('/api/schedules', scheduleRoutes);
 app.use('/api/attendances', attendanceRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/enrollments', enrollmentRoutes);
+app.use('/api/reports', reportRoutes);
 
 app.get('/', (req, res) => {
     res.json({ message: 'Api Aktif!' });

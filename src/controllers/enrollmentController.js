@@ -114,6 +114,7 @@ export async function getAvailableSchedules(req, res) {
                 s.room_location,
                 c.*,
                 u.name AS tutor_name,
+                u.phone_number AS tutor_phone,
                 CASE WHEN e.enrollment_id IS NOT NULL THEN 1 ELSE 0 END AS is_enrolled
              FROM schedules s
              JOIN classes c ON s.class_id = c.class_id
@@ -125,6 +126,7 @@ export async function getAvailableSchedules(req, res) {
 
         const normalized = rows.map((row) => ({
             ...row,
+            tutor_phone: row.tutor_phone || '-',
             description:
                 row.description ||
                 `Kelas bimbingan belajar ${row.subject_name} (${row.grade_level}) dibimbing langsung oleh ${row.tutor_name} dengan materi terstruktur dan latihan soal.`

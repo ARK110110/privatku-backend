@@ -80,7 +80,9 @@ export async function getSchedules(req, res) {
                 s.end_time,
                 s.room_location,
                 c.*,
-                u.name AS tutor_name
+                u.name AS tutor_name,
+                u.phone_number AS tutor_phone,
+                1 AS is_enrolled
             FROM schedules s
             LEFT JOIN classes c ON s.class_id = c.class_id
             LEFT JOIN users u ON s.tutor_id = u.user_id
@@ -107,6 +109,7 @@ export async function getSchedules(req, res) {
         const [rows] = await db.execute(query, params);
         const normalized = rows.map((r) => ({
             ...r,
+            tutor_phone: r.tutor_phone || '-',
             description: r.description || `Kelas bimbingan ${r.subject_name || ''} tingkat ${r.grade_level || ''} bersama ${r.tutor_name || 'Tentor'}.`
         }));
         res.json(normalized);
