@@ -283,14 +283,6 @@ export async function deleteUser(req, res) {
             await conn.execute('DELETE FROM progressreports WHERE student_id = ? OR tutor_id = ?', [userId, userId]);
         } catch (_) {}
 
-        try {
-            await conn.execute(
-                'DELETE p FROM payments p INNER JOIN invoices i ON p.invoice_id = i.invoice_id WHERE i.student_id = ?',
-                [userId]
-            );
-            await conn.execute('UPDATE payments SET confirmed_by = NULL WHERE confirmed_by = ?', [userId]);
-        } catch (_) {}
-
         await conn.execute('DELETE FROM invoices WHERE student_id = ?', [userId]);
 
         const [tutorSchedules] = await conn.execute('SELECT schedule_id FROM schedules WHERE tutor_id = ?', [userId]);
