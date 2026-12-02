@@ -13,14 +13,14 @@ export async function createClass(req, res) {
 
         try {
             const [result] = await db.execute(
-                'INSERT INTO classes (subject_name, grade_level, fee_scheme, price, description) VALUES (?, ?, ?, ?, ?, ?)',
+                'INSERT INTO classes (subject_name, grade_level, fee_scheme, price, description) VALUES (?, ?, ?, ?, ?)',
                 [subject_name, grade_level, fee_scheme, price, descText]
             );
             return res.status(201).json({ message: 'Kelas berhasil dibuat.', class_id: result.insertId });
         } catch (err) {
             if (err.code === 'ER_BAD_FIELD_ERROR') {
                 const [fallback] = await db.execute(
-                    'INSERT INTO classes (subject_name, grade_level, fee_scheme, price) VALUES (?, ?, ?, ?, ?)',
+                    'INSERT INTO classes (subject_name, grade_level, fee_scheme, price) VALUES (?, ?, ?, ?)',
                     [subject_name, grade_level, fee_scheme, price]
                 );
                 return res.status(201).json({ message: 'Kelas berhasil dibuat.', class_id: fallback.insertId });
